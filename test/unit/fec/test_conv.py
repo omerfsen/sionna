@@ -4,6 +4,7 @@
 #
 """Unit tests for sionna.phy.fec.conv module."""
 
+import heapq
 import os
 
 import numpy as np
@@ -56,6 +57,40 @@ class TestPolynomialSelector:
         """Test that non-integer constraint_length raises TypeError."""
         with pytest.raises(TypeError):
             polynomial_selector(rate=0.5, constraint_length=5.0)
+
+    @pytest.mark.parametrize("rate,cs,dfree", [
+        (1/2, 3, 5), (1/2, 4, 6), (1/2, 5, 7), (1/2, 6, 8), (1/2, 7, 10),
+        (1/2, 8, 10),
+        (1/3, 3, 8), (1/3, 4, 10), (1/3, 5, 12), (1/3, 6, 13), (1/3, 7, 15),
+        (1/3, 8, 16),
+    ])
+    def test_free_distance(self, rate, cs, dfree):
+        """Test that each polynomial set reaches the best free distance."""
+        gen_poly = polynomial_selector(rate, cs)
+        mem = cs - 1
+        gens = [[int(b) for b in g] for g in gen_poly]
+
+        def step(state, u):
+            regs = [u] + [(state >> i) & 1 for i in range(mem)]
+            w = sum(sum(a & b for a, b in zip(g, regs)) & 1 for g in gens)
+            return ((state << 1) | u) & ((1 << mem) - 1), w
+
+        # Shortest path from leaving to re-entering the all-zero state
+        s0, w0 = step(0, 1)
+        dist = {s0: w0}
+        queue = [(w0, s0)]
+        while queue:
+            d, s = heapq.heappop(queue)
+            if s == 0:
+                break
+            if d > dist[s]:
+                continue
+            for u in (0, 1):
+                ns, w = step(s, u)
+                if d + w < dist.get(ns, float("inf")):
+                    dist[ns] = d + w
+                    heapq.heappush(queue, (d + w, ns))
+        assert d == dfree
 
 
 class TestTrellis:
